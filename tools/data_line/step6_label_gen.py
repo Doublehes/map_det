@@ -141,12 +141,13 @@ def smooth_value(values, method='moving_average', window_size=5):
     
     return smoothed
 
-def get_line_z(line_shapes, poses):
+def get_line_z(line_shapes, poses, calib_manager):
     trajs = []
     for pose in poses:
         trajs.append(pose[:3, 3])
     trajs = np.array(trajs)
-    lidar_height = 1.136
+    # lidar_height = 1.136
+    lidar_height = calib_manager.get_transform("lidar_f2base_link")[2, 3]
     print(f"lidar_height: {lidar_height}")
     
     for line in line_shapes:
@@ -534,7 +535,7 @@ def main():
 
         # 获取线标签
         line_shapes = load_line_labels(label_smooth_json, top_view_param_json)
-        line_shapes = get_line_z(line_shapes, poses)
+        line_shapes = get_line_z(line_shapes, poses, calib_manager)
         # # visualize line in 3d
         # global_map_pcd_path = os.path.join(scene_out_dir, "global_map/global_map.pcd")
         # visualize_line_3d(line_shapes, global_map_pcd_path, poses)
@@ -563,12 +564,12 @@ def main():
         train_infos = LabelGenerator.convert_to_base_frame(train_infos, calib_manager)
         
         import pickle
-        pickle_save_path = os.path.join(data_root, f"{scene_name}_train_infos.pkl")
+        pickle_save_path = os.path.join(scene_out_dir,f"{scene_name}_train_infos.pkl")
         pickle.dump(train_infos, open(pickle_save_path, "wb"))
-        packle_gt_track_save_path = os.path.join(data_root, f"{scene_name}_train_infos_gt_tracks.pkl")
+        packle_gt_track_save_path = os.path.join(scene_out_dir, f"{scene_name}_train_infos_gt_tracks.pkl")
         pickle.dump(track_infos, open(packle_gt_track_save_path, "wb"))
         
-        print("标签生成完成")
+        print(f"标签生成完成, save to {pickle_save_path}")
 
 
 if __name__ == "__main__":

@@ -297,33 +297,35 @@ def main():
     # 创建 VO 对象
     vo = VisualOdometry(K, D)
     
+    # data_root = "/home/double/Documents/wangjiang/bag_data/extract_f300"
+    # scene_name = "20260415_01"
 
-    data_root = "/home/double/Documents/wangjiang/bag_data/extract_f300"
-    scene_name = "20260415_01"
-    cam_name = "mid_f"
-    pose_save_dir = os.path.join(data_root, scene_name, cam_name + "_poses")
-    pose_save_path = os.path.join(pose_save_dir, "vo_poses.npy")
-    os.makedirs(pose_save_dir, exist_ok=True)
+    from global_config import data_root
+    for scene_name in os.listdir(data_root):
+        cam_name = "mid_f"
+        pose_save_dir = os.path.join(data_root, scene_name, cam_name + "_poses")
+        pose_save_path = os.path.join(pose_save_dir, "vo_poses.npy")
+        os.makedirs(pose_save_dir, exist_ok=True)
 
-    image_dir = os.path.join(data_root, scene_name, cam_name)
-    image_files = sorted([f for f in os.listdir(image_dir) if f.endswith(('.jpg', '.png'))])
-    
-    poses = []
-    for img_file in tqdm(image_files, desc="Processing images"):
-        img_path = os.path.join(image_dir, img_file)
-        img = cv2.imread(img_path)
+        image_dir = os.path.join(data_root, scene_name, cam_name)
+        image_files = sorted([f for f in os.listdir(image_dir) if f.endswith(('.jpg', '.png'))])
         
-        pose, success = vo.update(img)
-        poses.append(pose)
+        poses = []
+        for img_file in tqdm(image_files, desc="Processing images"):
+            img_path = os.path.join(image_dir, img_file)
+            img = cv2.imread(img_path)
+            
+            pose, success = vo.update(img)
+            poses.append(pose)
+            
+            if not success:
+                print(f"Frame {len(poses)}: Tracking lost")
         
-        if not success:
-            print(f"Frame {len(poses)}: Tracking lost")
-    
-    # 保存轨迹
-    trajectory = np.array([pose[:3, 3] for pose in poses])
-    np.save(pose_save_path, poses)
+        # 保存轨迹
+        trajectory = np.array([pose[:3, 3] for pose in poses])
+        np.save(pose_save_path, poses)
 
-    visualize_trajectory(trajectory)
+        visualize_trajectory(trajectory)
 
 
 if __name__ == "__main__":

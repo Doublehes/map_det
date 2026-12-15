@@ -10,6 +10,8 @@ from tqdm import tqdm
 from cv_bridge import CvBridge
 import numpy as np
 
+from global_config import CONFIG
+
 
 class ImageExtractor:
     def __init__(self) -> None:
@@ -179,7 +181,7 @@ class DataAligner:
                 sensor_ts_list = list(sensor_msgs[sensor_name].keys())
                 if len(sensor_ts_list) == 0:
                     aligned_msgs[ts][sensor_name] = None
-                    print(f"Data lost for sensor {sensor_name} at time {ts/1000:.3f}")
+                    print(f"Data lost for sensor {sensor_name}")
                     continue
                 closest_ts = self.find_closest(ts, sensor_ts_list)
                 if abs(closest_ts - ts) <= self.sync_interval:
@@ -230,7 +232,7 @@ def main(bag_path, calib_dir, remap_config_path, output_dir):
             if msg_tuple is not None:
                 topic, msg, msg_ts = msg_tuple
                 # print(f"gap: {abs(msg_ts - ts_sec):.3f}s for sensor {sensor_name} at time {ts_sec:.3f}")
-                if "/camera" in topic:
+                if "camera" in topic:
                     img = extactor.image_extractor.extract(msg, topic)
                     remaped_img = remaper.remap(img, sensor_name)
                     path = f"{output_dir}/{sensor_name}/{ts_sec:.3f}.jpg"
@@ -241,6 +243,10 @@ def main(bag_path, calib_dir, remap_config_path, output_dir):
                     path = f"{output_dir}/{sensor_name}/{ts_sec:.3f}.txt"
                     os.makedirs(os.path.split(path)[0], exist_ok=True)
                     np.savetxt(path, points.astype(np.float32), fmt='%0.8f')
+                else:
+                    print(f"Unknown topic {topic}")
+
+
 
 def process_single_timestamp(ts, aligned_data, output_dir):
     """
@@ -345,61 +351,35 @@ def main_multi_process(bag_path, calib_dir, remap_config_path, output_dir):
     print(f"✅ 处理完成：{bag_path}")
 
 
-CONFIG = {
-    "topic_sensor_name":{
-        "/camera71/compressed": "fish_f",
-        "/camera72/compressed": "fish_r",
-        "/camera73/compressed": "fish_b",
-        "/camera74/compressed": "fish_l",
-        "/camera75/compressed": "mid_lf",
-        "/camera76/compressed": "mid_lb",
-        "/camera77/compressed": "mid_rf",
-        "/camera78/compressed": "mid_rb",
-        "/camera79/compressed": "mid_f",
-        "/camera80/compressed": "mid_b",
-        "/camera81/compressed": "mid_r",
-        "/camera82/compressed": "mid_l",
-        "/pointcloud_lidar3": "lidar_f"
-    },
-    "extract_topics": [
-        "/camera79/compressed",
-        "/camera78/compressed",
-        "/camera77/compressed",
-        "/camera76/compressed",
-        "/camera75/compressed",
-        "/camera80/compressed",
-        "/pointcloud_lidar3",
-    ],
-    "main_sensor": "lidar_f",
-    "sync_interval": 40,
-    "pop_interval": 100
-}
+
 
 if __name__ == '__main__':
     # bag_dir = "/media/double/T7 Shield/data_rawbag/dazu_tms1_block/source_rosbag/dazu_20260416_part2"
     # focal_length = 300
-    # out_root = f"/home/double/Documents/wangjiang/bag_data/convert_f{focal_length}"
+    # data_root = f"/home/double/Documents/wangjiang/bag_data/convert_f{focal_length}"
     # calib_dir = "/home/double/Documents/wangjiang/bag_data/tms2_block"
 
-    from global_config import bag_dir, out_root, focal_length, calib_dir
+    from global_config import bag_dir, data_root, focal_length, calib_dir, processes
 
-    os.makedirs(f"{out_root}", exist_ok=True)
+    os.makedirs(f"{data_root}", exist_ok=True)
     remap_config_path = f"tools/data_line/norm_config_f{focal_length}.yaml"
     
     all_files = os.listdir(bag_dir)
     all_files.sort()
 
     from multiprocessing import Pool
-    pool = Pool(processes=4)
+    pool = Pool(processes=processes)
     for bag_file in tqdm(all_files, desc="bag files"):
         if not bag_file.endswith(".bag"):
             continue
         bag_path = os.path.join(bag_dir, bag_file)
-        output_dir = f"{out_root}/{os.path.basename(bag_path).split('.')[0]}"
+        output_dir = f"{data_root}/{os.path.basename(bag_path).split('.')[0]}"
         tqdm.write(f"processing {bag_path}")
         # main_multi_process(bag_path, calib_dir, remap_config_path, output_dir)
-        main(bag_path, calib_dir, remap_config_path, output_dir)
-        # pool.apply_async(main, args=(bag_path, calib_dir, remap_config_path, output_dir))
+        if processes <= 1:
+            main(bag_path, calib_dir, remap_config_path, output_dir)
+        else:
+            pool.apply_async(main, args=(bag_path, calib_dir, remap_config_path, output_dir))
     
     pool.close()
     pool.join()

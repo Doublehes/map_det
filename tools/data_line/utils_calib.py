@@ -27,7 +27,7 @@ class CalibManager:
         
         # load lidar2camera calibration
         for cam in ["mid_f"]:
-            lidar2cam_param = self.getPara_lidtocamera(os.path.join(self.calib_dir, "lidar2camera", cam + ".yml"))
+            lidar2cam_param = self.getPara_lidtocamera(os.path.join(self.calib_dir, "lidar2camera/water", cam + ".yml"))
             RT = np.eye(4)
             RT[:3, :3] = lidar2cam_param["R"]
             RT[:3, 3] = lidar2cam_param["T"]
@@ -113,12 +113,7 @@ class CalibManager:
 
 
 if __name__ == "__main__":
-    calib_dir = "/media/flow/T7 Shield/data_rawbag/jialing_x30/x30_new"
+    calib_dir = "/home/double/Documents/wangjiang/bag_data/tms2_block"
     calib_manager = CalibManager(calib_dir)
     calib_manager.load_calib()
-    for cam in ["mid_lf", "mid_f", "mid_rf", "mid_lb", "mid_b", "mid_rb"]:
-        trans_name = f"{cam}2base_link"
-        trans = calib_manager.get_transform(trans_name)
-        print(trans_name)
-        print(trans.reshape(-1).tolist())
     pass

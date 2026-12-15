@@ -106,6 +106,9 @@ def vis_pkl(pkl_path, data_root):
         elif len(show_imgs) == 4:
             show1 = np.concatenate(show_imgs[:2], axis=1)
             show2 = np.concatenate(show_imgs[2:], axis=1)
+        elif len(show_imgs) == 3:
+            show1 = np.concatenate(show_imgs, axis=1)
+            show2 = np.zeros_like(show1)
         else:
             raise ValueError(f"show_imgs len: {len(show_imgs)}")
         cv2.imshow(f"show_imgs", np.concatenate([show1, show2], axis=0))
@@ -156,9 +159,10 @@ def vis_pkl(pkl_path, data_root):
 
 if __name__ == "__main__":
     # data_root = "/media/double/T7 Shield/LINE_OBJECT_DATA/trainlabel_line_data_multiview"
-    # pkl_path = "/media/double/T7 Shield/LINE_OBJECT_DATA/trainlabel_line_multiview/origin_label_for_evaluation/evaluation.pkl"
+    # pkl_path = "/media/double/T7 Shield/LINE_OBJECT_DATA/trainlabel_line_multiview/origin_label_for_evaluation/evaluation_cross.pkl"
 
-    data_root = "/home/double/Documents/wangjiang/bag_data/convert_f300"
-    pkl_path = "/home/double/Documents/wangjiang/bag_data/convert_f300/20260416_02_02_train_infos.pkl"
+    data_root = "/home/double/Documents/wangjiang/data_line/3dgs/gs_data"
+    pkl_path = "/home/double/Documents/wangjiang/data_line/3dgs/gs_data/gs_data1_train_infos.pkl"
 
     vis_pkl(pkl_path, data_root)
+ 

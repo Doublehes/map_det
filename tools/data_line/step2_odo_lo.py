@@ -100,16 +100,21 @@ def main():
             o3d.io.write_point_cloud(os.path.join(pcd_save_dir, pc_file.replace(".txt", ".pcd")), points_pcd)
         
         # 2. run kiss_icp_pipeline
-        cmd = f"/home/double/miniconda3/envs/workspace/bin/kiss_icp_pipeline -v {pcd_save_dir}"
+        cmd = f"/home/double/miniconda3/envs/workspace/bin/kiss_icp_pipeline -v '{pcd_save_dir}' "
         os.system(cmd)
 
-        # # 3. visualize trajectory
-        # os.makedirs(pose_save_dir, exist_ok=True)
-        # os.system(f"cp -r results/latest/* {pose_save_dir}")
+        # 3. copy results to pose_save_dir
+        os.makedirs(pose_save_dir, exist_ok=True)
+        print(f"copy lidar vo results to {pose_save_dir}")
+        os.system(f"cp -r results/latest/* '{pose_save_dir}'")
+        
+        # 4. visualize trajectory
         # traj_path = "results/latest/lidar_f_pcd_poses.npy"
-
         # traj = np.load(traj_path)
         # visualize_trajectory(traj)
+
+        print(f"remove lidar vo results directory")
+        os.system(f"rm results -r")
 
 
 if __name__ == "__main__":

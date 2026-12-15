@@ -89,31 +89,33 @@ def estimate_time_offset_corr(signal1, signal2):
 
 if __name__ == "__main__":
 
-    data_root = "/home/double/Documents/wangjiang/bag_data/extract_f300"
-    scene_name = "20260415_01"
+    # data_root = "/home/double/Documents/wangjiang/bag_data/extract_f300"
+    # scene_name = "20260415_01"
     cam_name = "mid_f"
-    
-    lidar_poses = np.load(os.path.join(data_root, scene_name, "lidar_f_poses", "lidar_f_pcd_poses.npy"))
-    vo_poses = np.load(os.path.join(data_root, scene_name, cam_name + "_poses", "vo_poses.npy"))
-    
-    print(lidar_poses.shape)
-    print(vo_poses.shape)
 
-    # 计算旋转角度
-    vo_theta_list = calc_rotation_magnitude(vo_poses)
-    lidar_theta_list = calc_rotation_magnitude(lidar_poses)
+    from global_config import data_root
+    for scene_name in os.listdir(data_root):
+        lidar_poses = np.load(os.path.join(data_root, scene_name, "lidar_f_poses", "lidar_f_pcd_poses.npy"))
+        vo_poses = np.load(os.path.join(data_root, scene_name, cam_name + "_poses", "vo_poses.npy"))
+        
+        print(lidar_poses.shape)
+        print(vo_poses.shape)
 
-    plt.plot(vo_theta_list, label="VO Theta")
-    plt.plot(lidar_theta_list, label="LO Theta")
-    plt.title("Rotation Magnitude")
-    plt.xlabel("Frame")
-    plt.ylabel("Theta (rad)")
-    plt.legend()
-    plt.show()
+        # 计算旋转角度
+        vo_theta_list = calc_rotation_magnitude(vo_poses)
+        lidar_theta_list = calc_rotation_magnitude(lidar_poses)
 
-    # 计算时间偏移
-    time_offset = estimate_time_offset_corr(vo_theta_list, lidar_theta_list)
-    print(time_offset)
+        plt.plot(vo_theta_list, label="VO Theta")
+        plt.plot(lidar_theta_list, label="LO Theta")
+        plt.title("Rotation Magnitude")
+        plt.xlabel("Frame")
+        plt.ylabel("Theta (rad)")
+        plt.legend()
+        plt.show()
+
+        # 计算时间偏移
+        time_offset = estimate_time_offset_corr(vo_theta_list, lidar_theta_list)
+        print(time_offset)
 
 
 

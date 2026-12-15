@@ -304,6 +304,7 @@ def main():
                 plt.show()
                 plt.close()
 
+        print(f"save smoothed label to {label_smooth_json}")
         with open(label_smooth_json, "w") as f:
             json.dump(new_label, f, indent=4)
 
