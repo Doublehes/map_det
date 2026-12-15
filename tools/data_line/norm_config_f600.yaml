@@ -1,0 +1,23 @@
+use_vK: True
+use_vRT: True
+index:
+ 'F': 1
+v_K:
+ 'F': [600,600,320,176]
+norm_size: [640,352]
+v_T:
+ 'F': [0.0,0.0,1.0]
+v_R:
+ 'F': [[0.0,-1.0,0.0],[0.0,0.0,-1.0],[1.0,0.0,0.0]]
+norm_item: []
+read_item: []
+inter_mode: []
+scope:
+ 'F': 51.2
+ 'R': 16
+ 'B': 0
+ 'L': 16
+ 'U': 3
+ 'D': 3.4
+rs: 0.4
+template_zd_rio: 10
