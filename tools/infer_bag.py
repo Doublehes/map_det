@@ -377,7 +377,7 @@ def main():
     parser.add_argument('--calib-dir', type=str,
                         default='/home/flow/Code/MilitaryModel/adt-wukong3/opt/config/calibration/tms3_block')
     parser.add_argument('--norm-config', type=str,
-                        default='/home/flow/Code/MilitaryModel/maptracker_multiview/tools/data_line/norm_config_f300.yaml')
+                        default='/home/flow/Code/MilitaryModel/map_det/tools/data_line/norm_config_f300.yaml')
     parser.add_argument('--score-thresh', type=float, default=None,
                         help='默认使用 config.score_thr')
     parser.add_argument('--seg-thresh', type=float, default=0.4)

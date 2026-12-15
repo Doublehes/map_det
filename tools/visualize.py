@@ -365,7 +365,9 @@ def visualize_sample(sample_idx, save_dir, is_train=False):
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
         out_path = Path(save_dir) / f'vis_{idx:04d}.png'
-        cv2.imwrite(str(out_path), result)
+        # cv2.imwrite(str(out_path), result)
+        cv2.imshow('result', result)
+        cv2.waitKey(0)
         print(f'[可视化] 已保存 {out_path}')
 
 

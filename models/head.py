@@ -517,24 +517,43 @@ class MapTRHead(nn.Module):
 
 
 class MapSegHead(nn.Module):
-    """分割头: 上采样 BEV 特征到分割图, 4x4px/m 均一分辨率"""
+    """分割头: 上采样 BEV 特征到分割图, 4x4px/m 均一分辨率
+
+    结构 (与 BEVHeatMapHead 对称):
+        BEV_feat (B, C, 40, 80)
+          → Conv→BN→ReLU (bottleneck, 多尺度感受野)
+          → Upsample ×2
+          → Conv→BN→ReLU (refine, 恢复细节)
+          → Conv 1×1 (num_classes, 带初始 bias 优化前景/背景平衡)
+    """
 
     def __init__(self, cfg):
         super().__init__()
-        self.in_channels = cfg.bev_embed_dims
-        self.embed_dims = cfg.bev_embed_dims
+        dim_in = cfg.bev_embed_dims
+        dim_mid = getattr(cfg, 'seg_dim', dim_in)
+        dim_refine = dim_mid // 2
         self.num_classes = cfg.num_classes
 
-        self.conv_in = nn.Conv2d(self.in_channels, self.embed_dims, kernel_size=3, padding=1, bias=False)
-        self.relu = nn.ReLU(inplace=True)
-
-        self.upsample = nn.Sequential(
-            nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False),
-            nn.Conv2d(self.embed_dims, 128, kernel_size=3, padding=1),
-            nn.BatchNorm2d(128),
+        # 预上采样: bottleneck 提取多尺度特征
+        self.conv_in = nn.Sequential(
+            nn.Conv2d(dim_in, dim_mid, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(dim_mid),
             nn.ReLU(inplace=True),
-            nn.Conv2d(128, self.num_classes, kernel_size=1),
         )
+
+        # 上采样
+        self.upsample = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False)
+
+        # 上采样后: refine 恢复分辨率细节
+        self.conv_refine = nn.Sequential(
+            nn.Conv2d(dim_mid, dim_refine, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(dim_refine),
+            nn.ReLU(inplace=True),
+        )
+
+        # 输出: 1×1 卷积 → num_classes
+        self.conv_out = nn.Conv2d(dim_refine, self.num_classes, kernel_size=1)
+
         self.mask_focal_loss = MaskFocalLoss(loss_weight=1.0, gamma=cfg.focal_gamma, alpha=cfg.focal_alpha)
         self.mask_dice_loss = MaskDiceLoss(loss_weight=1.0)
         self.loss_seg_weight = cfg.loss_seg_weight
@@ -542,11 +561,13 @@ class MapSegHead(nn.Module):
         self._init_bias()
 
     def _init_bias(self):
-        nn.init.constant_(self.upsample[-1].bias, math.log(0.01 / 0.99))
+        nn.init.constant_(self.conv_out.bias, math.log(0.01 / 0.99))
 
     def forward(self, bev_feat):
-        x = self.relu(self.conv_in(bev_feat))
-        return self.upsample(x)
+        x = self.conv_in(bev_feat)
+        x = self.upsample(x)
+        x = self.conv_refine(x)
+        return self.conv_out(x)
 
     def loss(self, seg_preds, gt_semantic_mask):
         """分割损失: per-class focal + dice"""
@@ -558,14 +579,44 @@ class MapSegHead(nn.Module):
 
 
 class BEVHeatMapHead(nn.Module):
-    """热力图预测头: 从BEV特征回归连续热力图 (B, 1, 80, 160)"""
+    """热力图预测头: 从BEV特征回归连续热力图 (B, 1, 80, 160)
+
+    结构:
+        BEV_feat (B, C, 40, 80)
+          → Conv→BN→ReLU (256d bottleneck, 多尺度感受野)
+          → Upsample ×2
+          → Conv→BN→ReLU (128d refine, 恢复细节)
+          → Conv 1×1 (单通道输出)
+          → sigmoid 由 HeatmapLoss 内部做
+    """
 
     def __init__(self, cfg):
         super().__init__()
-        self.conv_in = nn.Conv2d(cfg.bev_embed_dims, 128, kernel_size=3, padding=1)
-        self.relu = nn.ReLU(inplace=True)
+
+        dim_in = cfg.bev_embed_dims
+        dim_mid = getattr(cfg, 'heatmap_dim', dim_in)
+        dim_refine = dim_mid // 2
+
+        # 预上采样: bottleneck 提取多尺度特征
+        self.conv_in = nn.Sequential(
+            nn.Conv2d(dim_in, dim_mid, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(dim_mid),
+            nn.ReLU(inplace=True),
+        )
+
+        # 上采样
         self.upsample = nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False)
-        self.conv_out = nn.Conv2d(128, 1, kernel_size=1)
+
+        # 上采样后: refine 恢复分辨率细节
+        self.conv_refine = nn.Sequential(
+            nn.Conv2d(dim_mid, dim_refine, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(dim_refine),
+            nn.ReLU(inplace=True),
+        )
+
+        # 输出: 单通道回归热力图
+        self.conv_out = nn.Conv2d(dim_refine, 1, kernel_size=1)
+
         self.heatmap_loss_fn = HeatmapLoss(
             loss_weight=cfg.loss_heatmap_weight,
             threshold=cfg.loss_threshold,
@@ -573,8 +624,9 @@ class BEVHeatMapHead(nn.Module):
         )
 
     def forward(self, bev_feat):
-        x = self.relu(self.conv_in(bev_feat))
+        x = self.conv_in(bev_feat)
         x = self.upsample(x)
+        x = self.conv_refine(x)
         return self.conv_out(x)
 
     def loss(self, heatmap_pred, gt_heatmap):

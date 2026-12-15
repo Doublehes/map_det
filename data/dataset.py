@@ -259,16 +259,73 @@ class MapTRDataset(Dataset):
         return torch.from_numpy(sem_mask).float().flip(dims=[1])
 
     def _load_soft_heatmap(self, sample, vectors=None):
-        """计算BEV自适应高斯热力图: sigma=min(d_center+d_boundary, 5m)"""
+        """计算BEV自适应高斯热力图: sigma=min(d_center+d_boundary, 5m)
+
+        边界完整性过滤: 仅当所有vector的两个端点都在特征图边缘时才输出, 否则输出zeros
+        """
         if vectors is None:
             vectors = self._load_map(sample)
-        heatmap = compute_soft_heatmap(
-            vectors,
-            canvas_size=self.cfg.canvas_size,
-            roi_size=self.cfg.roi_size,
-            max_sigma=getattr(self.cfg, 'heatmap_max_sigma', 5.0),
-        )
-        return torch.from_numpy(heatmap).float().flip(dims=[1])
+
+        # ---- 边界完整性检查 ----
+        # 每条线段的两个端点都必须在画布边缘 (x或y接近0/1)
+        edge_tol = getattr(self.cfg, 'heatmap_edge_tol', 0.05)
+        all_lines_valid = True
+        has_any_line = False
+
+        for cls_id, lines in vectors.items():
+            if lines.shape[0] == 0:
+                continue
+            has_any_line = True
+            # 只检查第一个 permute (正反方向端点相同)
+            for line in lines[:, 0, :, :]:        # (num_points, 2)
+                for p in (line[0], line[-1]):    # 起点、终点
+                    ex, ey = float(p[0]), float(p[1])
+                    on_edge = (ex < edge_tol or ex > 1 - edge_tol or
+                               ey < edge_tol or ey > 1 - edge_tol)
+                    if not on_edge:
+                        all_lines_valid = False
+                        break
+                if not all_lines_valid:
+                    break
+            if not all_lines_valid:
+                break
+
+        h, w = self.cfg.canvas_size
+        if not has_any_line or not all_lines_valid:
+            heatmap = np.zeros((1, h, w), dtype=np.float32)
+        else:
+            heatmap = compute_soft_heatmap(
+                vectors,
+                canvas_size=self.cfg.canvas_size,
+                roi_size=self.cfg.roi_size,
+                max_sigma=getattr(self.cfg, 'heatmap_max_sigma', 5.0),
+            )
+
+        heatmap_tensor = torch.from_numpy(heatmap).float().flip(dims=[1])
+
+        # ---- 自车盲区 mask ----
+        blind_zone_radius = getattr(self.cfg, 'heatmap_blind_zone', 4.0)
+        if blind_zone_radius > 0:
+            # 从 pc_range 自动推导自车在画布中的归一化坐标
+            x_min, y_min = self.cfg.pc_range[0], self.cfg.pc_range[1]
+            x_max, y_max = self.cfg.pc_range[3], self.cfg.pc_range[4]
+            ego_nx = -x_min / (x_max - x_min)                          # 自车 X 归一化
+            ego_ny = 1.0 - (-y_min / (y_max - y_min))                  # 自车 Y 归一化 (已 flip)
+
+            _, H, W = heatmap_tensor.shape
+            yy, xx = torch.meshgrid(
+                torch.arange(H, device=heatmap_tensor.device),
+                torch.arange(W, device=heatmap_tensor.device),
+                indexing='ij'
+            )
+            # 米 → 像素 (X/Y 方向独立换算)
+            px_per_m = self.cfg.roi_size[0] / W  # px/m
+            radius_px = blind_zone_radius / px_per_m
+
+            dist = torch.sqrt((xx.float() - ego_nx * W).pow(2) + (yy.float() - ego_ny * H).pow(2))
+            heatmap_tensor[0][dist < radius_px] = 0.0
+
+        return heatmap_tensor
 
 
 def collate_fn(batch):
