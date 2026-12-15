@@ -238,7 +238,7 @@ python tools/profile_ops.py --config configs_npu/stage1.py --out /tmp/npu_prof  
 ## 6. 解码头实验记录
 
 > 状态：主要实现与 A/B 已完成，默认行为保持不变。
-> 最后更新：2026-11-23
+> 最后更新：2026-12-15
 
 | 子项 | 状态 | 备注 |
 |---|---|---|
@@ -402,4 +402,34 @@ road 的 guide AP@1.5 也只有 0.365（boundary 0.391），主要瓶颈是弯�
 4. Head/Loss：aux queries、更多点、edge direction loss、TTA/ensemble。
 5. 若继续 SGQ/refine：先对齐 MapQR 的 FFN 位置、独立 head、6 层。
 
-说明：所有实验无固定 seed；单次 epoch-1 mAP 波动约 ±0.01~0.02，结论看趋势、last10 和 AP@0.5。
+说明：已支持 `cfg.seed`，但当前同 seed 仍不能精确复现；单次 epoch-1 mAP 波动约 ±0.02，结论看趋势、last10 和 AP@0.5。
+
+### 6.4 3-seed 复现实验（2026-12-15）
+
+> 完整表见 `AGENTS.md`「3-seed 复现与随机性」；实验目录 `work_dirs/ab_3seed/`，配置 `configs_4090/ab_3seed/`。
+
+#### 同 seed 无法精确复现
+
+- `nosgq_abs_s0` 与 3 次同 seed repro（配置除 `work_dir` 外一致）的 val last10：0.9892 / 0.9885 / 0.9718 / 0.9875，极差 **0.0174**；逐 epoch 的 max-min 平均约 **0.016**。
+- 4 次运行 batch 0 loss 完全一致，batch 50 时 seg loss 仍一致，但 cls loss 已分叉；原因是 deformable attention 的 scatter_add、grid_sample backward 等 GPU 算子非确定，且 `train.py` 未开启 `cudnn.deterministic` / `torch.use_deterministic_algorithms`。
+- 因此 `cfg.seed` 只固定初始化与采样，不能保证同 seed 重跑一致；单 seed 的 <0.01 差异不可靠。
+
+#### 3-seed 结果摘要（mean±std）
+
+训练 val last10：`sgq_abs` **0.996±0.0006**，`sgq_ref` 0.995±0.005，`nosgq_ref` 0.990±0.003，`nosgq_abs` 0.988±0.006。SGQ 在同域 val 上优势明显、方差更小。
+
+外部 ep72：
+
+| 配置 | loop2 mAP | road mAP |
+|---|---|---|
+| `nosgq_abs` | **0.9519±0.0014** | 0.2541±0.0018 |
+| `nosgq_ref` | 0.9473±0.0079 | 0.2475±0.0044 |
+| `sgq_abs` | 0.9468±0.0035 | 0.2489±0.0060 |
+| `sgq_ref` | 0.9493±0.0027 | **0.2585±0.0018** |
+
+结论：
+
+- loop2 各配置基本持平（0.947~0.952），SGQ 的同域优势没有迁移过来。
+- road 仅 `sgq_ref` 平均略优（0.2585，约 +0.004~0.011），但 n=3 不足以确认；refine 在外部域无一致收益。
+- road 仍在 0.248~0.260，远低于 loop2 0.95，主要瓶颈仍是数据/域。
+- 后续 A/B 至少 3~5 seed 并报 mean±std；先修复确定性（`cudnn.deterministic`、`torch.use_deterministic_algorithms`、`CUBLAS_WORKSPACE_CONFIG`、关 TF32），再比较 <0.01 的改动。
