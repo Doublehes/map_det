@@ -228,7 +228,9 @@ def main():
 
     model = MapTR(cfg.model).to(cfg.device)
     ckpt = torch.load(args.checkpoint, map_location='cpu')
-    model.load_state_dict(ckpt['model_state_dict'], strict=False)
+    missing, _ = model.load_state_dict(ckpt['model_state_dict'], strict=False)
+    from models.planning_head import check_planning_missing_keys
+    check_planning_missing_keys(missing, require_planning_head=model.planning_head is not None)
     model.eval()
     print(f'[加载完成] epoch={ckpt.get("epoch", "?")}')
 

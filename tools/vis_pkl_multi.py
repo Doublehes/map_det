@@ -13,6 +13,12 @@ linetype_id = dict(line_curb=0, line_center=1)
 linetype_color = dict(line_curb=(0, 0, 255),     # red
                       line_center=(255, 0, 0))   # blue
 
+# planning_commands: 0=右转, 1=左转, 2=直行
+cmd_color_map = {0: (0, 128, 255),    # 右转 橙
+                 1: (128, 0, 255),    # 左转 紫
+                 2: (0, 255, 255)}    # 直行 青
+cmd_name_map = {0: "RIGHT", 1: "LEFT", 2: "STRAIGHT"}
+
 
 class Visualizer:
     """BEV 可视化工具：统一坐标转换与绘图接口"""
@@ -76,11 +82,33 @@ class Visualizer:
                 cv2.arrowedLine(self.img, tuple(px[i, 0]), tuple(px[i+1, 0]),
                                 color, thickness, tipLength=0.3)
 
+    def draw_polyline_by_segments(self, points_2d, colors, thickness=2):
+        """逐段画箭头折线：len(points_2d)=N, len(colors)=N-1"""
+        pts = np.array(points_2d, dtype=np.float32)[:, :2]
+        for i in range(len(pts) - 1):
+            p0 = self.world_to_pixel([pts[i]])[0]
+            p1 = self.world_to_pixel([pts[i+1]])[0]
+            cv2.arrowedLine(self.img, tuple(p0), tuple(p1), colors[i],
+                            thickness, tipLength=0.3)
+
     def draw_text(self, text, pos, color=(255, 255, 255)):
         cv2.putText(self.img, text, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
     def show(self, window_name="bev"):
         cv2.imshow(window_name, self.img)
+
+
+def get_planning_traj_xy(info):
+    """把 planning_sdc (H,4) 的逐段增量 [dx,dy,dz,dyaw] 还原成 ego 坐标系下的未来轨迹点 (H+1, 2)。
+
+    planning_sdc 每一行是一个 planning_interval 内的位移增量（在固定的当前帧 ego 坐标系下），
+    cumsum 后加起点 (0,0) 即得绝对轨迹坐标。缺字段时返回 None。
+    """
+    if "planning_sdc" not in info:
+        return None
+    planning_sdc = np.array(info["planning_sdc"])
+    traj_xy = np.concatenate([[[0.0, 0.0]], np.cumsum(planning_sdc[:, :2], axis=0)], axis=0)
+    return traj_xy
 
 
 def vis_pkl(pkl_path, data_root):
@@ -173,6 +201,19 @@ def vis_pkl(pkl_path, data_root):
                     color = linetype_color["line_curb" if line_id == 0 else "line_center"]
                     vis_xy.draw_polyline(line_arr, color,
                                         style='line' if line_id == 0 else 'arrow')
+            # planning future trajectory (ego frame)
+            traj_xy = get_planning_traj_xy(info)
+            if traj_xy is not None:
+                cmds = info.get("planning_commands")
+                if cmds is not None and len(cmds) == len(traj_xy) - 1:
+                    seg_colors = [cmd_color_map.get(int(c), (255, 255, 255)) for c in cmds]
+                    vis_xy.draw_polyline_by_segments(traj_xy, seg_colors)
+                    cmd0 = int(cmds[0])
+                    v0 = float(info["planning_v"][0]) if "planning_v" in info else 0.0
+                    vis_xy.draw_text(f"cmd:{cmd0}({cmd_name_map[cmd0]}) v:{v0:.1f}m/s",
+                                     (5, 40), color=cmd_color_map[cmd0])
+                else:
+                    vis_xy.draw_polyline(traj_xy, color=(0, 255, 255), style='arrow', thickness=2)
             vis_xy.draw_text("BEV XY", (5, 20))
 
             # bev line xz
@@ -207,6 +248,20 @@ def vis_pkl(pkl_path, data_root):
                     vis.draw_polyline(line_arr, line_color_map.get(line_id, (255, 255, 255)),
                                       style=line_style_map.get(line_id, 'line'))
 
+            # planning future trajectory (ego frame)
+            traj_xy = get_planning_traj_xy(info)
+            if traj_xy is not None:
+                cmds = info.get("planning_commands")
+                if cmds is not None and len(cmds) == len(traj_xy) - 1:
+                    seg_colors = [cmd_color_map.get(int(c), (255, 255, 255)) for c in cmds]
+                    vis.draw_polyline_by_segments(traj_xy, seg_colors)
+                    cmd0 = int(cmds[0])
+                    v0 = float(info["planning_v"][0]) if "planning_v" in info else 0.0
+                    vis.draw_text(f"cmd:{cmd0}({cmd_name_map[cmd0]}) v:{v0:.1f}m/s",
+                                  (5, 40), color=cmd_color_map[cmd0])
+                else:
+                    vis.draw_polyline(traj_xy, color=(0, 255, 255), style='arrow', thickness=2)
+
             gt_boxes = info["gt_boxes"]
             gt_names = info["gt_names"]
             valid_flag = info.get("valid_flag", [True] * len(gt_boxes))
@@ -228,9 +283,9 @@ def vis_pkl(pkl_path, data_root):
 
 
 if __name__ == "__main__":
-    data_root = "/media/double/T7 Shield/LINE_OBJECT_DATA/trainlabel_line_data_multiview"
+    data_root = "/home/flow/Code/data_small/trainlabel_line_data_multiview"
     # pkl_path = "/media/double/T7 Shield/LINE_OBJECT_DATA/trainlabel_line_multiview/origin_label_for_evaluation/x30_jialing_road.pkl"
-    pkl_path = "/media/double/T7 Shield/LINE_OBJECT_DATA/trainlabel_line_multiview/origin_label/public_argoverse2/argoverse2.pkl"
+    pkl_path = "/home/flow/Code/data_small/trainlabel_line_multiview/sample_own_map_infos_merge_extra_train_len27139.pkl"
 
     # data_root = "/media/double/SAMSUNG/datasets"
     # pkl_path = "/media/double/SAMSUNG/datasets/trainlabel_line_multiview/old88_nanchuan.pkl"

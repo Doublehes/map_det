@@ -169,6 +169,9 @@ class MapTRHead(nn.Module):
         # 每层分类/回归损失(贡献值), 供训练打印
         self.last_layer_cls_losses = None
         self.last_layer_reg_losses = None
+        # 下游 planning head 缓存: main query 输出与参考点 (forward 中更新)
+        self._last_inter_queries = None
+        self._last_inter_refs = None
 
         self.init_weights()
 
@@ -257,6 +260,12 @@ class MapTRHead(nn.Module):
             level_start_index=level_start_index,
             reg_branches=self.reg_branches,
         )
+
+        # 缓存 main query 输出 (切掉 aux query) 供 planning head 使用.
+        # 必须位于 if return_all_layers 早返回之前, 否则训练路径(cls_scores 为 list)缓存为 None.
+        # shape: inter_queries[-1] (B, N_total, D) / inter_refs[-1] (B, N_total, P, 2)
+        self._last_inter_queries = inter_queries[-1][:, :self.num_queries]
+        self._last_inter_refs = inter_refs[-1][:, :self.num_queries]
 
         num_q_main = self.num_queries
         num_q_aux = self.num_aux_queries if (self.training and self.num_aux_queries > 0) else 0

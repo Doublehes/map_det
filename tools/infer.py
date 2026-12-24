@@ -12,6 +12,7 @@ from data.dataset import MapTRDataset, collate_fn
 
 cfg = None
 from models.maptr import MapTR
+from tools.planning_vis import decode_planning, render_planning_canvas
 
 CAT_NAMES = {0: 'guide_line', 1: 'boundary'}
 GT_COLORS = {0: (0, 255, 0), 1: (0, 0, 255)}       # BGR: 中心线绿, 边界线红
@@ -461,6 +462,8 @@ def infer():
                         help='预测分割掩码二值化阈值')
     parser.add_argument('--vis-layers', action='store_true',
                         help='可视化每一层 decoder 输出')
+    parser.add_argument('--no-vis-planning', action='store_true',
+                        help='不显示 Planning 面板 (规划头启用时默认显示)')
     args = parser.parse_args()
 
     global cfg
@@ -470,18 +473,28 @@ def infer():
     save_dir = Path(args.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
 
+    from data.planning_utils import resolve_planning_enabled
+    cfg.data.planning_enabled = resolve_planning_enabled(cfg.model)
     ds = MapTRDataset(cfg.data.val_ann_file, cfg.data.data_root, cfg.data, is_train=False)
     loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=2, collate_fn=collate_fn)
 
     model = MapTR(cfg.model).to(cfg.device)
     ckpt = torch.load(args.checkpoint, map_location='cpu')
-    model.load_state_dict(ckpt['model_state_dict'], strict=False)
+    missing, _ = model.load_state_dict(ckpt['model_state_dict'], strict=False)
+    from models.planning_head import check_planning_missing_keys
+    check_planning_missing_keys(missing, require_planning_head=model.planning_head is not None)
     model.eval()
     print(f'[加载] {args.checkpoint} epoch={ckpt.get("epoch", "?")}')
 
     has_det = model.head is not None
     has_seg = model.seg_head is not None
     has_heat = model.heatmap_head is not None
+
+    # 规划面板: 规划头启用且未显式关闭时, 在合成图下方追加一行 (--vis-layers 早退分支不显示)
+    show_plan = (not args.no_vis_planning and not args.vis_layers
+                 and getattr(model, 'planning_head', None) is not None)
+    if show_plan:
+        cv2.namedWindow('result', cv2.WINDOW_NORMAL)
 
     pw, ph = 520, 260
     gap = 15
@@ -493,8 +506,8 @@ def infer():
 
     rendered = 0
     for batch_idx, batch in enumerate(loader):
-        # if batch_idx % 10 != 0:
-        #     continue
+        if batch_idx % 10 != 0:
+            continue
         if rendered >= args.num_samples:
             break
 
@@ -518,6 +531,18 @@ def infer():
                 continue
 
         cls_scores, reg_preds, seg_preds, heatmap_pred, bev_feat = model(imgs, intrinsics, extrinsics, batch=batch)
+
+        plan_canvas = None
+        if show_plan:
+            pout = getattr(model, '_planning_out', None)
+            if pout is not None:
+                pvis = decode_planning(pout, batch)
+                plan_canvas = render_planning_canvas(
+                    pvis, cfg.data.pc_range,
+                    tag=f'idx={batch_idx}',
+                    note='cmd_prob raw (balanced-train prior)')
+            else:
+                print('[警告] planning_head 已启用但本次 forward 无规划输出, 跳过规划面板')
 
         pred_lines, pred_scores = {0: [], 1: []}, {0: [], 1: []}
         if has_det:
@@ -586,8 +611,14 @@ def infer():
         dx_val = batch['dx'][0] if 'dx' in batch else 0.0
         dy_val = batch['dy'][0] if 'dy' in batch else 0.0
 
+        # 规划面板: 纵向拼接到合成图下方 (heatmap 随后按 result 高度等比缩放)
+        base = canvas
+        if plan_canvas is not None:
+            gap_row = np.zeros((gap, canvas_w, 3), dtype=np.uint8)
+            base = np.concatenate([canvas, gap_row, plan_canvas], axis=0)
+
         # 热力图 (仅 heatmap head 启用时)
-        result = canvas
+        result = base
         if has_heat:
             heat_show = render_heatmap_pair(
                 gt_heatmap=gt_heatmap[0],

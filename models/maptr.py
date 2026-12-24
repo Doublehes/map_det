@@ -5,6 +5,7 @@ import torch.nn.functional as F
 from .backbone import Backbone
 from .bev_encoder import BEVFormerEncoder, GridMask
 from .head import MapTRHead, MapSegHead, BEVHeatMapHead
+from .planning_head import PlanningHead
 
 
 class BEVTransform:
@@ -121,6 +122,12 @@ class MapTR(nn.Module):
         self.seg_head = MapSegHead(cfg.map_seg_head) if cfg.map_seg_head.get('enabled', True) else None
         self.heatmap_head = BEVHeatMapHead(cfg.heatmap_head) if cfg.heatmap_head.get('enabled', True) else None
 
+        # 规划头 (旧配置无 planning_head 键时兼容跳过)
+        plan_cfg = cfg.get('planning_head', {}) or {}
+        self.planning_head = PlanningHead(plan_cfg) if plan_cfg.get('enabled', False) else None
+        # forward -> compute_loss 的规划输出缓存 (每次 forward 开头重置)
+        self._planning_out = None
+
         pc = cfg.bev_encoder.pc_range
         self.bev_transform = BEVTransform(
             x_range=float(pc[3] - pc[0]),
@@ -131,6 +138,8 @@ class MapTR(nn.Module):
 
     def forward(self, imgs, intrinsics, extrinsics, batch=None,
                 return_all_layers=False):
+        # 防御性清理上一次 forward 的规划输出 (仿 _aux_outputs 无跨 batch 残留)
+        self._planning_out = None
         batch_size, num_cams, C, H, W = imgs.shape
 
         imgs_flat = imgs.view(batch_size * num_cams, C, H, W)
@@ -156,6 +165,32 @@ class MapTR(nn.Module):
         else:
             self._aux_outputs = None
 
+        # ── 规划头: 输入特征 detach 独立副本 (规划梯度不回传 map_det_head / BEV 侧) ──
+        # batch=None (如 infer_bag ROS bag 路径) 时跳过规划分支, 不触发 AttributeError
+        if self.planning_head is not None and batch is not None:
+            if 'ego_status' not in batch:
+                raise ValueError(
+                    'planning_head 已启用但 batch 缺少 ego_status; '
+                    '请确认 cfg.data.planning_enabled=True 且数据集为规划数据集')
+            bev_for_planning = bev_feat.detach() if self.planning_head.use_bev else None
+            map_queries_for_planning = None
+            map_refs_for_planning = None
+            if self.planning_head.use_map:
+                last_q = getattr(self.head, '_last_inter_queries', None) if self.head is not None else None
+                last_r = getattr(self.head, '_last_inter_refs', None) if self.head is not None else None
+                if last_q is None or last_r is None:
+                    raise RuntimeError(
+                        'planning_head feature_source 含 map, 但 MapTRHead 未产出缓存 query '
+                        '(需 map_det_head.enabled=True)')
+                map_queries_for_planning = self.head._last_inter_queries.detach()
+                map_refs_for_planning = self.head._last_inter_refs.detach()
+            self._planning_out = self.planning_head(
+                bev_feat=bev_for_planning,
+                map_queries=map_queries_for_planning,
+                map_refs=map_refs_for_planning,
+                batch=batch,
+            )
+
         seg_pred = self.seg_head(bev_feat) if self.seg_head else None
         heatmap_pred = self.heatmap_head(bev_feat) if self.heatmap_head else None
 
@@ -175,4 +210,9 @@ class MapTR(nn.Module):
             loss_dict.update(self.seg_head.loss(seg_preds, batch['semantic_mask']))
         if self.heatmap_head is not None and heatmap_pred is not None and batch.get('soft_heatmap') is not None:
             loss_dict.update(self.heatmap_head.loss(heatmap_pred, batch['soft_heatmap']))
+        if (self.planning_head is not None and self._planning_out is not None
+                and batch is not None and batch.get('ego_status') is not None):
+            loss_dict.update(self.planning_head.loss(self._planning_out, batch))
+            # 释放规划输出计算图
+            self._planning_out = None
         return loss_dict

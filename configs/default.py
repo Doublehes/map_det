@@ -55,12 +55,13 @@ num_points = 16
 
 data = AttrDict({
     # ── 数据 ──
-    'data_root': "/home/flow/Code/data_small/trainlabel_line_data_multiview",
-    'train_ann_file': "/home/flow/Code/data_small/trainlabel_line_multiview/sample_own_map_infos_merge_extra_train_len27139.pkl",
-    'val_ann_file': "/home/flow/Code/data_small/trainlabel_line_multiview/sample_own_map_infos_merge_extra_val_len272.pkl",
+    # 'data_root': "/home/flow/Code/data_small/trainlabel_line_data_multiview",
+    # 'train_ann_file': "/home/flow/Code/data_small/trainlabel_line_multiview/sample_own_map_infos_merge_extra_train_len27139.pkl",
+    # 'val_ann_file': "/home/flow/Code/data_small/trainlabel_line_multiview/sample_own_map_infos_merge_extra_val_len272.pkl",
+    # 'val_ann_file': "/home/flow/Code/data_small/trainlabel_line_multiview/x30_jialing_road.pkl",
 
-    # 'data_root': "/mnt/hard_disk/data/trainlabel_line_data_multiview",
-    # 'val_ann_file':   "/mnt/hard_disk/data/trainlabel_line_multiview/origin_label_for_evaluation/x30_jialing_20260612_loop2.pkl",
+    'data_root': "/mnt/hard_disk/data/trainlabel_line_data_multiview",
+    'val_ann_file':   "/mnt/hard_disk/data/trainlabel_line_multiview/origin_label/owndata_line_only/tms_dazu_2026_halfscene.pkl",
     'cat2id': cat2id,
     'num_classes': num_classes,
     'num_points': num_points,
@@ -188,6 +189,30 @@ model = AttrDict({
         'loss_heatmap_weight': 10.0,
         'loss_threshold': 0.05,
         'loss_beta': 0.01,
+    }),
+    # ── 规划头 (默认关闭, 不影响现有训练/评测行为) ──
+    'planning_head': AttrDict({
+        'enabled': False,
+        'feature_source': 'map',    # 'bev' | 'map' | 'both'
+        'num_command': 3,           # 语义序 [0=直, 1=左, 2=右]
+        'num_mode': 6,
+        'ego_fut_ts': 6,            # 0.5s 步长 → 3s
+        'num_bev_levels': 1,        # BEVFeatureEncoder stride-2 下采样层数 (40x80 → 20x40 = 800 token)
+        'embed_dims': 256,
+        'num_heads': 8,
+        'dropout': 0.0,
+        'ffn_channels': 512,
+        'num_decoder_layers': 1,
+        'anchor_path': '',          # 空=确定性几何弧形先验 fallback; 非空=加载离线 kmeans .npy (3,6,6,2)
+        'pc_range': pc_range,       # 用于把米制 anchor 归一化到 BEV [0,1]
+        'non_causal_oracle': True,  # 当前帧 vel_steering[0]/accels[0] 属未来量
+        'loss_cls_weight': 0.5,
+        'loss_reg_weight': 1.0,
+        'loss_status_weight': 1.0,
+        'loss_cmd_weight': 0.2,
+        'loss_div_weight': 0.1,
+        'div_margin': 1.0,          # diversity loss: 终点两两距离 hinge margin (m)
+        'cmd_balance': [0.70, 0.15, 0.15],  # 语义序 [直, 左, 右] 分层采样配额
     }),
 })
 

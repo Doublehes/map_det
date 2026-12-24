@@ -18,6 +18,9 @@ from .pipeline import (
     normalize_image, resize_image, resize_intrinsics,
     vectorize_map, rasterize_map, compute_soft_heatmap
 )
+from .planning_utils import (
+    build_planning_gt, build_ego_status, raw_to_semantic_cmd,
+)
 
 import random as _random
 
@@ -71,7 +74,25 @@ class MapTRDataset(Dataset):
         with open(ann_file, 'rb') as f:
             self.samples = pickle.load(f)
 
-        print(f'[MapTRDataset] 加载 {len(self.samples)} 个样本')
+        # ── 规划头开关 (单一数据源: 由 cfg.model.planning_head.enabled 推导后写入 cfg.data) ──
+        self.planning_enabled = bool(getattr(cfg, 'planning_enabled', False))
+        self.cmd_targets = None
+        if self.planning_enabled:
+            # 规划训练不做 BEV 几何增广: 断言 4 个几何参数全 0 (保留图像光度增强)
+            for key in ('bev_flip_prob', 'bev_rot_angle', 'bev_trans_x', 'bev_trans_y'):
+                val = float(getattr(cfg, key, 0.0))
+                if abs(val) > 1e-8:
+                    raise AssertionError(
+                        f'规划训练要求 {key}=0 (不做 BEV 几何增广), 当前={val}')
+            # 采样器 / loss 共用的样本级语义 command 目标
+            self.cmd_targets = [
+                raw_to_semantic_cmd(
+                    int(np.asarray(s['planning_commands']).reshape(-1)[0]))
+                for s in self.samples
+            ]
+
+        print(f'[MapTRDataset] 加载 {len(self.samples)} 个样本'
+              + (' [planning_enabled]' if self.planning_enabled else ''))
 
     def __len__(self):
         return len(self.samples)
@@ -158,6 +179,16 @@ class MapTRDataset(Dataset):
         ret['rot_angle'] = rot_angle
         ret['dx'] = dx
         ret['dy'] = dy
+
+        if self.planning_enabled:
+            # 规划 GT: 直接取原始字段 (规划训练不做任何镜像/几何增广)
+            gt = build_planning_gt(sample)
+            ego_status, ego_status_valid = build_ego_status(sample)
+            ret['plan_delta_gt'] = torch.from_numpy(gt['plan_delta_gt'])      # (6, 2) float32
+            ret['plan_abs_gt'] = torch.from_numpy(gt['plan_abs_gt'])          # (7, 2) float32
+            ret['cmd_gt'] = int(gt['cmd_gt'])                                 # 语义序 0=直/1=左/2=右
+            ret['ego_status'] = torch.from_numpy(ego_status)                  # (10,) float32
+            ret['ego_status_valid'] = torch.from_numpy(ego_status_valid)      # (10,) float32
 
         return ret
 
@@ -311,4 +342,18 @@ def collate_fn(batch):
     ret['rot_angle'] = [float(b.get('rot_angle', 0.0)) for b in batch]
     ret['dx'] = [float(b.get('dx', 0.0)) for b in batch]
     ret['dy'] = [float(b.get('dy', 0.0)) for b in batch]
+
+    # 规划字段: 条件添加 (兼容未启用 planning 的数据集 / 推理旧数据)
+    if 'ego_status' in batch[0]:
+        ret['ego_status'] = torch.stack(
+            [torch.as_tensor(b['ego_status'], dtype=torch.float32) for b in batch], dim=0)
+        ret['ego_status_valid'] = torch.stack(
+            [torch.as_tensor(b['ego_status_valid'], dtype=torch.float32) for b in batch], dim=0)
+        ret['plan_delta_gt'] = torch.stack(
+            [torch.as_tensor(b['plan_delta_gt'], dtype=torch.float32) for b in batch], dim=0)
+        ret['plan_abs_gt'] = torch.stack(
+            [torch.as_tensor(b['plan_abs_gt'], dtype=torch.float32) for b in batch], dim=0)
+        # cmd_gt 是 Python int, 不能 stack; 使用 long
+        ret['cmd_gt'] = torch.tensor(
+            [int(b['cmd_gt']) for b in batch], dtype=torch.long)
     return ret

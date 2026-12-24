@@ -27,6 +27,8 @@ def test():
     save_dir = './work_dirs/maptr/test_viz'
     Path(save_dir).mkdir(parents=True, exist_ok=True)
 
+    from data.planning_utils import resolve_planning_enabled
+    cfg.data.planning_enabled = resolve_planning_enabled(cfg.model)
     ds = MapTRDataset(cfg.data.val_ann_file, cfg.data.data_root, cfg.data, is_train=False)
     loader = DataLoader(ds, batch_size=2, shuffle=False, num_workers=0, collate_fn=collate_fn)
 
@@ -41,7 +43,7 @@ def test():
         intrinsics = batch['intrinsics'].to(cfg.device)
         extrinsics = batch['extrinsics'].to(cfg.device)
 
-        cls_scores, reg_preds, seg_preds, _, _ = model(imgs, intrinsics, extrinsics)
+        cls_scores, reg_preds, seg_preds, _, _ = model(imgs, intrinsics, extrinsics, batch=batch)
 
         visualize_prediction(imgs, cls_scores, reg_preds, batch_idx, save_dir, cfg.data.roi_size)
         print(f'[批次 {batch_idx}] 完成')

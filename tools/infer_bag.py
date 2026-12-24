@@ -417,6 +417,8 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu')
     state = ckpt.get('model_state_dict', ckpt) if isinstance(ckpt, dict) else ckpt
     missing, unexpected = model.load_state_dict(state, strict=False)
+    from models.planning_head import check_planning_missing_keys
+    check_planning_missing_keys(missing, require_planning_head=model.planning_head is not None)
     model.eval()
     print(f'[模型] 加载 {args.checkpoint}  epoch={ckpt.get("epoch", "?") if isinstance(ckpt, dict) else "?"}')
     if missing or unexpected:

@@ -10,7 +10,9 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from data.dataset import MapTRDataset, collate_fn
+from data.planning_utils import resolve_planning_enabled
 from models.maptr import MapTR
+from models.planning_head import check_planning_missing_keys
 from metrics.vector_eval import VectorEvaluate
 from utils.timer import Timer
 
@@ -75,7 +77,7 @@ def run_eval(model, val_loader, cfg, score_thr=None, device=None, n_workers=4, w
         extrinsics = batch['extrinsics'].to(device)
         tokens = batch['token']
 
-        cls_scores, reg_preds, _, _, _ = model(imgs, intrinsics, extrinsics)
+        cls_scores, reg_preds, _, _, _ = model(imgs, intrinsics, extrinsics, batch=batch)
 
         B = cls_scores.shape[0]
         for bi in range(B):
@@ -165,6 +167,8 @@ def main():
     print(f'[设备] {device}')
     print(f'[score_thr] {score_thr}')
     print(f'[数据] val={cfg.data.val_ann_file}')
+    # 规划开关单一数据源 (规划配置下验证集需产出 planning 字段供 eval 前向使用)
+    cfg.data.planning_enabled = resolve_planning_enabled(cfg.model)
 
     with timer('数据集加载'):
         val_dataset = MapTRDataset(
@@ -193,6 +197,9 @@ def main():
             print(f'  [警告] 缺少 {len(missing)} 个 key')
         if unexpected:
             print(f'  [警告] 多余 {len(unexpected)} 个 key')
+        # 旧 ckpt (缺 planning_head.* 含 plan_anchor) 不得静默随机初始化用于规划评测
+        check_planning_missing_keys(
+            missing, require_planning_head=model.planning_head is not None)
         model.eval()
 
 

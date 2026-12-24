@@ -18,7 +18,9 @@ from torch.optim.lr_scheduler import (
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from data.dataset import MapTRDataset, collate_fn
+from data.planning_utils import PlanningCommandSampler, resolve_planning_enabled
 from models.maptr import MapTR
+from models.planning_head import check_planning_missing_keys
 from eval import run_eval
 from torch.utils.tensorboard import SummaryWriter
 from utils.timer import Timer
@@ -110,6 +112,9 @@ def _worker_init_fn(num_threads, seed=None):
 def train_one_epoch(model, loader, optimizer, scheduler, epoch, cfg, writer=None,
                     global_step=0, amp_enabled=False, amp_dtype='float16', scaler=None):
     model.train()
+    # 分层采样器: 每 epoch 重派生采样索引 (仅当 sampler 实现 set_epoch)
+    if hasattr(loader, 'sampler') and hasattr(loader.sampler, 'set_epoch'):
+        loader.sampler.set_epoch(epoch)
     total_loss = total_cls_loss = total_reg_loss = total_seg_loss = total_heatmap_loss = 0.0
     total_aux_cls_loss = total_aux_reg_loss = 0.0
 
@@ -159,6 +164,9 @@ def train_one_epoch(model, loader, optimizer, scheduler, epoch, cfg, writer=None
         total_heatmap_loss += loss_dict.get('heatmap_loss', torch.tensor(0.0)).item()
         total_aux_cls_loss += loss_dict.get('aux_cls_loss', torch.tensor(0.0)).item()
         total_aux_reg_loss += loss_dict.get('aux_reg_loss', torch.tensor(0.0)).item()
+        plan_terms = ('planning_cls_loss', 'planning_reg_loss', 'planning_status_loss',
+                      'cmd_loss', 'planning_div_loss')
+        has_plan = any(k in loss_dict for k in plan_terms)
 
         if writer is not None:
             writer.add_scalar('loss/total', loss.item(), global_step)
@@ -169,6 +177,9 @@ def train_one_epoch(model, loader, optimizer, scheduler, epoch, cfg, writer=None
             writer.add_scalar('loss/heatmap', loss_dict.get('heatmap_loss', 0), global_step)
             writer.add_scalar('loss/aux_cls', loss_dict.get('aux_cls_loss', 0), global_step)
             writer.add_scalar('loss/aux_reg', loss_dict.get('aux_reg_loss', 0), global_step)
+            if has_plan:
+                for k in plan_terms:
+                    writer.add_scalar(f'loss/{k}', loss_dict.get(k, 0), global_step)
             writer.add_scalar('lr', optimizer.param_groups[0]['lr'], global_step)
         global_step += 1
 
@@ -191,6 +202,11 @@ def train_one_epoch(model, loader, optimizer, scheduler, epoch, cfg, writer=None
             else:
                 layer_str = ''
         
+            plan_str = ''
+            if has_plan:
+                plan_str = ' '.join(
+                    f'{k.replace("planning_", "").replace("_loss", "")}={loss_dict.get(k, 0):.4f}'
+                    for k in plan_terms) + ' '
             log = (
                 f'[E {epoch+1}/{cfg.num_epochs}] [{batch_idx}/{len(loader)}] '
                 f'ETA={eta/60:.0f}min '
@@ -202,6 +218,7 @@ def train_one_epoch(model, loader, optimizer, scheduler, epoch, cfg, writer=None
                 f'seg={loss_dict.get("seg_loss",0):.4f}+{loss_dict.get("dice_loss",0):.4f} '
                 f'heat={loss_dict.get("heatmap_loss",0):.4f} '
                 f'aux_cls={loss_dict.get("aux_cls_loss",0):.4f} aux_reg={loss_dict.get("aux_reg_loss",0):.4f} '
+                f'{plan_str}'
                 f'{layer_str} '
             )
             print(log)
@@ -241,6 +258,8 @@ def load_pretrained(model, checkpoint_path, cfg, freeze_backbone=False):
         print(f'  [警告] 缺少的key ({len(missing)}): {missing[:5]}...')
     if unexpected:
         print(f'  [警告] 多余的key ({len(unexpected)}): {unexpected[:5]}...')
+    # 预训练加载允许不含规划头 (stage1 ckpt 无 planning_head.* 键); 仅当要求时断言
+    check_planning_missing_keys(missing, require_planning_head=False)
     if freeze_backbone:
         for name, param in model.named_parameters():
             if 'backbone' in name:
@@ -282,6 +301,14 @@ def main():
     heatmap_head = cfg.model.get('heatmap_head')
     cfg.data.compute_heatmap = bool(heatmap_head is not None and heatmap_head.get('enabled', True))
 
+    # 规划开关单一数据源: cfg.model.planning_head.enabled → cfg.data.planning_enabled
+    planning_enabled = resolve_planning_enabled(cfg.model)
+    cfg.data.planning_enabled = planning_enabled
+    if planning_enabled:
+        fs = cfg.model.planning_head.get('feature_source', 'map')
+        print(f'[规划] planning_head enabled, feature_source={fs} '
+              f'(non_causal_oracle={cfg.model.planning_head.get("non_causal_oracle", True)})')
+
     if is_npu(cfg.device) and cfg.get('npu_jit_compile', False):
         torch.npu.set_compile_mode(jit_compile=True)
         print('[NPU] 已开启 jit_compile 图模式')
@@ -308,16 +335,25 @@ def main():
         generator = torch.Generator()
         generator.manual_seed(int(cfg.seed))
 
-    train_loader = DataLoader(
-        train_dataset,
+    train_loader_kwargs = dict(
         batch_size=cfg.data.batch_size,
-        shuffle=True,
         num_workers=cfg.data.num_workers,
         collate_fn=collate_fn,
         drop_last=True,
         worker_init_fn=worker_init,
-        generator=generator,
     )
+    if planning_enabled:
+        # 分层有放回采样器: 与 shuffle=True 互斥, 必须 shuffle=False
+        plan_balance = cfg.model.planning_head.get('cmd_balance', [0.70, 0.15, 0.15])
+        train_sampler = PlanningCommandSampler(
+            train_dataset, balance=plan_balance, seed=cfg.get('seed') or 0)
+        train_loader = DataLoader(
+            train_dataset, sampler=train_sampler, shuffle=False, **train_loader_kwargs)
+        print(f'[规划] 使用 PlanningCommandSampler balance={list(plan_balance)} '
+              f'len={len(train_sampler)}')
+    else:
+        train_loader = DataLoader(
+            train_dataset, shuffle=True, generator=generator, **train_loader_kwargs)
 
     val_loader = DataLoader(
         val_dataset,
